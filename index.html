@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mapa navštívených zemí</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Raleway:wght@300;400;500&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #ffffff;
+    font-family: 'Raleway', sans-serif;
+    font-weight: 300;
+    margin: 0;
+    padding: 0;
+  }
+
+
+
+  .map-container {
+    width: 100%;
+    background: #ffffff;
+    position: relative;
+    overflow: hidden;
+  }
+
+  #map-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  .country {
+    fill: #e8e4df;
+    stroke: #ffffff;
+    stroke-width: 0.4px;
+    transition: fill 0.18s ease;
+    cursor: default;
+  }
+
+  .country.visited {
+    fill: #3d5a80;
+    cursor: pointer;
+  }
+
+  .country.visited:hover {
+    fill: #2c4267;
+  }
+
+  .country:not(.visited):hover {
+    fill: #d8d3cd;
+  }
+
+  .graticule {
+    fill: none;
+    stroke: #e0dbd3;
+    stroke-width: 0.25px;
+  }
+
+  .sphere {
+    fill: none;
+  }
+
+  /* Zoom controls */
+  .zoom-controls {
+    position: absolute;
+    bottom: 14px;
+    right: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    z-index: 10;
+  }
+
+  .zoom-btn {
+    width: 30px;
+    height: 30px;
+    background: #fff;
+    border: 1px solid #e0dbd3;
+    border-radius: 3px;
+    font-size: 1.1rem;
+    color: #555;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    transition: background 0.15s, color 0.15s;
+    font-family: 'Raleway', sans-serif;
+    font-weight: 300;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    user-select: none;
+  }
+
+  .zoom-btn:hover {
+    background: #3d5a80;
+    color: #fff;
+    border-color: #3d5a80;
+  }
+
+  .zoom-hint {
+    font-size: 0.62rem;
+    color: #ccc;
+    letter-spacing: 0.1em;
+    text-align: right;
+    margin-top: 6px;
+    font-family: 'Raleway', sans-serif;
+  }
+
+  .tooltip {
+    position: fixed;
+    background: #1a1a1a;
+    color: #ffffff;
+    padding: 7px 13px;
+    border-radius: 2px;
+    font-size: 0.75rem;
+    font-family: 'Raleway', sans-serif;
+    font-weight: 300;
+    letter-spacing: 0.1em;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity 0.12s ease, transform 0.12s ease;
+    white-space: nowrap;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .tooltip.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .tooltip-arrow {
+    font-size: 0.65rem;
+    opacity: 0.6;
+    display: none;
+  }
+
+  .tooltip.clickable .tooltip-arrow {
+    display: inline;
+  }
+
+  .stats {
+    display: flex;
+    justify-content: center;
+    gap: 48px;
+    margin-top: 16px;
+    padding-bottom: 8px;
+  }
+
+  .stat { text-align: center; }
+
+  .stat-number {
+    font-family: 'Raleway', sans-serif;
+    font-size: 2rem;
+    font-weight: 300;
+    color: #3d5a80;
+    line-height: 1;
+  }
+
+  .stat-label {
+    font-size: 0.68rem;
+    color: #bbb;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    margin-top: 4px;
+    font-family: 'Raleway', sans-serif;
+  }
+
+  .legend {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 24px;
+    margin-top: 12px;
+    padding-bottom: 4px;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.7rem;
+    color: #bbb;
+    letter-spacing: 0.12em;
+    font-family: 'Raleway', sans-serif;
+  }
+
+  .legend-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+  }
+
+  .dot-visited { background: #3d5a80; }
+  .dot-unvisited { background: #e5e0d8; border: 1px solid #ccc; }
+
+  .loading {
+    text-align: center;
+    color: #bbb;
+    font-size: 0.78rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    padding: 80px 0;
+    font-family: 'Raleway', sans-serif;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+</style>
+</head>
+<body>
+
+<div class="map-container">
+  <div class="loading" id="loading">Načítám mapu…</div>
+  <svg id="map-svg" style="display:none"></svg>
+  <div class="zoom-controls">
+    <button class="zoom-btn" id="zoom-in" title="Přiblížit">+</button>
+    <button class="zoom-btn" id="zoom-reset" title="Resetovat pohled" style="font-size:0.75rem;">↺</button>
+    <button class="zoom-btn" id="zoom-out" title="Oddálit">−</button>
+  </div>
+  <div class="zoom-hint">scroll nebo tlačítka pro zoom</div>
+</div>
+
+<div class="stats" id="stats" style="opacity:0;transition:opacity 0.5s">
+  <div class="stat">
+    <div class="stat-number" id="count">0</div>
+    <div class="stat-label">navštívených zemí</div>
+  </div>
+  <div class="stat">
+    <div class="stat-number" id="percent">0%</div>
+    <div class="stat-label">ze světa</div>
+  </div>
+</div>
+
+<div class="legend" id="legend" style="opacity:0;transition:opacity 0.5s">
+  <div class="legend-item"><div class="legend-dot dot-visited"></div>Navštíveno</div>
+  <div class="legend-item"><div class="legend-dot dot-unvisited"></div>Nenavštíveno</div>
+</div>
+
+<div class="tooltip" id="tooltip"><span id="tooltip-name"></span><span class="tooltip-arrow">↗</span></div>
+
+<!-- D3 + TopoJSON -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
+<script>
+// ============================================================
+//  NAVŠTÍVENÉ ZEMĚ + URL kolekcí
+//  Klíč:    ISO Alpha-3 kód země
+//  Hodnota: URL kolekce na michalkubis.cz
+//  ISO kódy: https://www.iso.org/obp/ui/#search
+// ============================================================
+const COUNTRY_URLS = {
+  "USA": "https://michalkubis.cz/usa",
+  "CZE": "https://michalkubis.cz/cesko",
+  "DEU": "https://michalkubis.cz/nemecko",
+  "AUT": "https://michalkubis.cz/rakousko",
+  "POL": "https://michalkubis.cz/polsko",
+  "SVK": "https://michalkubis.cz/slovensko",
+  "FRA": "https://michalkubis.cz/francie",
+  "ESP": "https://michalkubis.cz/spanelsko",
+  "ITA": "https://michalkubis.cz/italie",
+  "HUN": "https://michalkubis.cz/madarsko",
+  "DNK": "https://michalkubis.cz/dansko",
+  "SWE": "https://michalkubis.cz/svedsko",
+  "NOR": "https://michalkubis.cz/norsko",
+  "ISL": "https://michalkubis.cz/island",
+  "SVN": "https://michalkubis.cz/slovinsko",
+  "HRV": "https://michalkubis.cz/chorvatsko",
+  "BIH": "https://michalkubis.cz/bosna",
+  "SRB": "https://michalkubis.cz/srbsko",
+  "MNE": "https://michalkubis.cz/cerna-hora",
+  "MKD": "https://michalkubis.cz/makedonie",
+  "GRC": "https://michalkubis.cz/recko",
+  "ROU": "https://michalkubis.cz/rumunsko",
+  "BGR": "https://michalkubis.cz/bulharsko",
+  "CHE": "https://michalkubis.cz/svycarsko",
+  "LIE": "https://michalkubis.cz/lichtenstejnsko",
+  "VAT": "https://michalkubis.cz/vatikan",
+  "BEL": "https://michalkubis.cz/belgie",
+  "NLD": "https://michalkubis.cz/nizozemi",
+  "LUX": "https://michalkubis.cz/lucembursko",
+  "UKR": "https://michalkubis.cz/ukrajina",
+  "TUR": "https://michalkubis.cz/turecko",
+  "PSE": "https://michalkubis.cz/palestina",
+  "ISR": "https://michalkubis.cz/izrael",
+  "JOR": "https://michalkubis.cz/jordansko",
+  "CYP": "https://michalkubis.cz/kypr",
+  "MLT": "https://michalkubis.cz/malta",
+  "MAR": "https://michalkubis.cz/maroko",
+  "MUS": "https://michalkubis.cz/mauricius",
+  "IND": "https://michalkubis.cz/indie",
+  "ARE": "https://michalkubis.cz/uae",
+  "GBR": "https://michalkubis.cz/velka-britanie",
+};
+
+// Set navštívených zemí se vytvoří automaticky z klíčů výše
+const VISITED = new Set(Object.keys(COUNTRY_URLS));
+// ============================================================
+
+// Mapování numeric ID → ISO Alpha-3 (výběr nejdůležitějších zemí)
+const NUM_TO_ISO = {
+  4:"AFG",8:"ALB",12:"DZA",24:"AGO",32:"ARG",36:"AUS",40:"AUT",50:"BGD",
+  56:"BEL",64:"BTN",68:"BOL",76:"BRA",100:"BGR",104:"MMR",116:"KHM",
+  120:"CMR",124:"CAN",140:"CAF",144:"LKA",152:"CHL",156:"CHN",170:"COL",
+  180:"COD",188:"CRI",191:"HRV",192:"CUB",196:"CYP",203:"CZE",208:"DNK",
+  214:"DOM",218:"ECU",818:"EGY",222:"SLV",231:"ETH",246:"FIN",250:"FRA",
+  266:"GAB",276:"DEU",288:"GHA",300:"GRC",320:"GTM",332:"HTI",340:"HND",
+  348:"HUN",356:"IND",360:"IDN",364:"IRN",368:"IRQ",372:"IRL",376:"ISR",
+  380:"ITA",388:"JAM",392:"JPN",400:"JOR",398:"KAZ",404:"KEN",410:"KOR",
+  408:"PRK",414:"KWT",418:"LAO",422:"LBN",430:"LBR",434:"LBY",440:"LTU",
+  442:"LUX",450:"MDG",484:"MEX",496:"MNG",504:"MAR",508:"MOZ",516:"NAM",
+  524:"NPL",528:"NLD",554:"NZL",558:"NIC",566:"NGA",578:"NOR",586:"PAK",
+  591:"PAN",598:"PNG",600:"PRY",604:"PER",608:"PHL",616:"POL",620:"PRT",
+  642:"ROU",643:"RUS",646:"RWA",682:"SAU",686:"SEN",694:"SLE",706:"SOM",
+  710:"ZAF",724:"ESP",729:"SDN",752:"SWE",756:"CHE",760:"SYR",764:"THA",
+  800:"UGA",804:"UKR",784:"ARE",826:"GBR",840:"USA",858:"URY",860:"UZB",
+  862:"VEN",704:"VNM",887:"YEM",894:"ZMB",716:"ZWE",792:"TUR",51:"ARM",
+  70:"BIH",72:"BWA",84:"BLZ",96:"BRN",108:"BDI",112:"BLR",458:"MYS",
+  466:"MLI",478:"MRT",480:"MUS",498:"MDA",626:"TLS",690:"SYC",703:"SVK",
+  705:"SVN",740:"SUR",748:"SWZ",762:"TJK",795:"TKM",31:"AZE",268:"GEO",
+  417:"KGZ",434:"LBY",788:"TUN",454:"MWI",834:"TZA",384:"CIV",324:"GIN",
+  854:"BFA",562:"NER",148:"TCD",728:"SSD",232:"ERI",262:"DJI",426:"LSO",
+  178:"COG",226:"GNQ",90:"SLB",548:"VUT",882:"WSM",776:"TON",242:"FJI",
+  659:"KNA",670:"VCT",780:"TTO",332:"HTI",388:"JAM",44:"BHS",52:"BRB",
+  659:"KNA",188:"CRI",320:"GTM",340:"HND",484:"MEX",558:"NIC",591:"PAN",
+  222:"SLV",760:"SYR",760:"SYR",376:"ISR",422:"LBN",400:"JOR",275:"PSE",
+  760:"SYR",368:"IRQ",364:"IRN",414:"KWT",512:"OMN",634:"QAT",682:"SAU",
+  784:"ARE",887:"YEM",48:"BHR",50:"BGD",524:"NPL",356:"IND",144:"LKA",
+  462:"MDV",64:"BTN",586:"PAK",760:"SYR",156:"CHN",496:"MNG",392:"JPN",
+  410:"KOR",408:"PRK",158:"TWN",344:"HKG",604:"PER",68:"BOL",218:"ECU",
+  170:"COL",570:"NIU",598:"PNG",36:"AUS",554:"NZL",
+  233:"EST",428:"LVA",440:"LTU",616:"POL",112:"BLR",804:"UKR",
+  498:"MDA",642:"ROU",100:"BGR",688:"SRB",70:"BIH",191:"HRV",
+  807:"MKD",499:"MNE",8:"ALB",300:"GRC",203:"CZE",703:"SVK",
+  348:"HUN",705:"SVN",756:"CHE",438:"LIE",376:"ISR",
+};
+
+// České názvy zemí
+const CZ_NAMES = {
+  AFG:"Afghánistán",ALB:"Albánie",DZA:"Alžírsko",AGO:"Angola",ARG:"Argentina",
+  AUS:"Austrálie",AUT:"Rakousko",BGD:"Bangladéš",BEL:"Belgie",BTN:"Bhútán",
+  BOL:"Bolívie",BRA:"Brazílie",BGR:"Bulharsko",MMR:"Myanmar",KHM:"Kambodža",
+  CMR:"Kamerun",CAN:"Kanada",CAF:"Středoafr. republika",LKA:"Srí Lanka",
+  CHL:"Chile",CHN:"Čína",COL:"Kolumbie",COD:"DR Kongo",CRI:"Kostarika",
+  HRV:"Chorvatsko",CUB:"Kuba",CYP:"Kypr",CZE:"Česká republika",DNK:"Dánsko",
+  DOM:"Dominikánská republika",ECU:"Ekvádor",EGY:"Egypt",ETH:"Etiopie",
+  FIN:"Finsko",FRA:"Francie",GAB:"Gabon",DEU:"Německo",GHA:"Ghana",
+  GRC:"Řecko",GTM:"Guatemala",HTI:"Haiti",HND:"Honduras",HUN:"Maďarsko",
+  IND:"Indie",IDN:"Indonésie",IRN:"Írán",IRQ:"Irák",IRL:"Irsko",ISR:"Izrael",
+  ITA:"Itálie",JAM:"Jamajka",JPN:"Japonsko",JOR:"Jordánsko",KAZ:"Kazachstán",
+  KEN:"Keňa",KOR:"Jižní Korea",PRK:"Severní Korea",KWT:"Kuvajt",LAO:"Laos",
+  LBN:"Libanon",LBR:"Libérie",LBY:"Libye",LTU:"Litva",LUX:"Lucembursko",
+  MDG:"Madagaskar",MEX:"Mexiko",MNG:"Mongolsko",MAR:"Maroko",MOZ:"Mozambik",
+  NAM:"Namibie",NPL:"Nepál",NLD:"Nizozemsko",NZL:"Nový Zéland",NIC:"Nikaragua",
+  NGA:"Nigérie",NOR:"Norsko",PAK:"Pákistán",PAN:"Panama",PNG:"Papua Nová Guinea",
+  PRY:"Paraguay",PER:"Peru",PHL:"Filipíny",POL:"Polsko",PRT:"Portugalsko",
+  ROU:"Rumunsko",RUS:"Rusko",RWA:"Rwanda",SAU:"Saudská Arábie",SEN:"Senegal",
+  SLE:"Sierra Leone",SOM:"Somálsko",ZAF:"Jihoafrická republika",ESP:"Španělsko",
+  SDN:"Súdán",SWE:"Švédsko",CHE:"Švýcarsko",SYR:"Sýrie",THA:"Thajsko",
+  UGA:"Uganda",UKR:"Ukrajina",ARE:"Sjednocené arabské emiráty",
+  GBR:"Velká Británie",USA:"Spojené státy americké",URY:"Uruguay",
+  UZB:"Uzbekistán",VEN:"Venezuela",VNM:"Vietnam",YEM:"Jemen",ZMB:"Zambie",
+  ZWE:"Zimbabwe",TUR:"Turecko",ARM:"Arménie",BIH:"Bosna a Hercegovina",
+  BWA:"Botswana",BLR:"Bělorusko",MYS:"Malajsie",MDV:"Maledivy",MLI:"Mali",
+  MRT:"Mauritánie",MDA:"Moldavsko",SVK:"Slovensko",SVN:"Slovinsko",
+  SUR:"Surinam",SWZ:"Svazijsko",TJK:"Tádžikistán",TKM:"Turkmenistán",
+  TLS:"Východní Timor",LVA:"Lotyšsko",EST:"Estonsko",FJI:"Fidži",
+  ISL:"Island",MLT:"Malta",MKD:"Sev. Makedonie",MNE:"Černá Hora",
+  SRB:"Srbsko",KGZ:"Kyrgyzstán",AZE:"Ázerbájdžán",GEO:"Gruzie",
+  TUN:"Tunisko",MWI:"Malawi",TZA:"Tanzanie",CIV:"Pobřeží slonoviny",
+  GIN:"Guinea",BFA:"Burkina Faso",NER:"Niger",TCD:"Čad",SSD:"Jižní Súdán",
+  ERI:"Eritrea",DJI:"Džibuti",LSO:"Lesotho",COG:"Kongo",GNQ:"Rovn. Guinea",
+  SLB:"Šalamounovy ostrovy",VUT:"Vanuatu",WSM:"Samoa",TON:"Tonga",
+  SGP:"Singapur",BRN:"Brunej",PSE:"Palestina",OMN:"Omán",QAT:"Katar",
+  BHR:"Bahrajn",TWN:"Tchaj-wan",
+};
+
+async function drawMap() {
+  try {
+    const res = await fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json");
+    const topo = await res.json();
+    const geo = topojson.feature(topo, topo.objects.countries);
+
+    // Vyloučíme Antarktidu (numeric id 10)
+    geo.features = geo.features.filter(d => +d.id !== 10);
+
+    document.getElementById('loading').style.display = 'none';
+    const svgEl = document.getElementById('map-svg');
+    svgEl.style.display = 'block';
+
+    const W = 960, H = 540;
+    const svg = d3.select("#map-svg").attr("viewBox", `0 0 ${W} ${H}`);
+
+    // Mercatorovo zobrazení – oříznuté na ±80° (bez Antarktidy nahoře/dole)
+    const proj = d3.geoMercator()
+      .scale(140)
+      .center([0, 20])
+      .translate([W / 2, H / 2]);
+
+    const path = d3.geoPath().projection(proj);
+
+    // Skupina pro zoom
+    const g = svg.append("g").attr("id", "map-g");
+
+    // Sphere (průhledné moře – jen jako clip reference)
+    g.append("path")
+      .datum({type:"Sphere"})
+      .attr("class","sphere")
+      .attr("d", path);
+
+    // Mřížka
+    g.append("path")
+      .datum(d3.geoGraticule()())
+      .attr("class","graticule")
+      .attr("d", path);
+
+    // Země
+    g.selectAll(".country")
+      .data(geo.features)
+      .join("path")
+      .attr("class", d => {
+        const iso = NUM_TO_ISO[+d.id];
+        return "country" + (iso && VISITED.has(iso) ? " visited" : "");
+      })
+      .attr("d", path)
+      .attr("data-name", d => {
+        const iso = NUM_TO_ISO[+d.id];
+        return (iso && CZ_NAMES[iso]) ? CZ_NAMES[iso] : null;
+      })
+      .on("mouseenter", function(event, d) {
+        const name = d3.select(this).attr("data-name");
+        const iso  = NUM_TO_ISO[+d.id];
+        const url  = iso && COUNTRY_URLS[iso];
+        if (name && name !== "null") {
+          document.getElementById("tooltip-name").textContent = name;
+          tooltip.classList.add("visible");
+          if (url) {
+            tooltip.classList.add("clickable");
+          } else {
+            tooltip.classList.remove("clickable");
+          }
+        }
+      })
+      .on("mousemove", function(event) {
+        tooltip.style.left = (event.clientX + 14) + "px";
+        tooltip.style.top  = (event.clientY - 38) + "px";
+      })
+      .on("mouseleave", function() {
+        tooltip.classList.remove("visible");
+        tooltip.classList.remove("clickable");
+      })
+      .on("click", function(event, d) {
+        const iso = NUM_TO_ISO[+d.id];
+        const url = iso && COUNTRY_URLS[iso];
+        if (url) {
+          window.open(url, "_blank");
+        }
+      });
+
+    // === ZOOM ===
+    const initialTransform = d3.zoomIdentity;
+    const zoom = d3.zoom()
+      .scaleExtent([1, 12])
+      .on("zoom", (event) => {
+        g.attr("transform", event.transform);
+      });
+
+    svg.call(zoom);
+
+    // Zabránit defaultnímu scrollování stránky při zoomu na mapě
+    svg.on("wheel.zoom", function(event) {
+      event.preventDefault();
+      zoom.wheelDelta(event)(svg.node());
+    }, { passive: false });
+
+    const zoomStep = 1.5;
+
+    document.getElementById("zoom-in").addEventListener("click", () => {
+      svg.transition().duration(300).call(zoom.scaleBy, zoomStep);
+    });
+
+    document.getElementById("zoom-out").addEventListener("click", () => {
+      svg.transition().duration(300).call(zoom.scaleBy, 1 / zoomStep);
+    });
+
+    document.getElementById("zoom-reset").addEventListener("click", () => {
+      svg.transition().duration(400).call(zoom.transform, initialTransform);
+    });
+
+    // Ukaž statistiky
+    document.getElementById("stats").style.opacity = "1";
+    document.getElementById("legend").style.opacity = "1";
+
+    // Animuj počítadlo
+    let c = 0;
+    const target = VISITED.size;
+    const total  = 195;
+    const timer  = setInterval(() => {
+      c++;
+      document.getElementById("count").textContent   = c;
+      document.getElementById("percent").textContent = Math.round((c / total) * 100) + "%";
+      if (c >= target) clearInterval(timer);
+    }, 60);
+
+  } catch(err) {
+    document.getElementById("loading").textContent = "Chyba při načítání mapy.";
+    console.error(err);
+  }
+}
+
+const tooltip = document.getElementById("tooltip");
+drawMap();
+</script>
+</body>
+</html>
